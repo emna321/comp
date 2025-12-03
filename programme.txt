@@ -1,0 +1,9 @@
+program test;
+var a, b : int;
+Begin
+    readln(a);
+    b := a + 10;
+    if b >= 20 then
+        writeln(b);
+    Endif
+End.

@@ -1,0 +1,594 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#define PROGRAM 1
+#define VAR     2
+#define INT     3
+#define BEGIN   4
+#define END     5
+#define WRITELN 6
+#define READLN  7
+#define IF      8
+#define THEN    9
+#define ENDIF   10
+#define ID      11
+#define NB      12
+#define OPREL   13
+#define OPARITH 14
+#define PV      15
+#define VIRG    16
+#define AFF     17
+#define PO      18
+#define PF      19
+#define DP      20
+#define POINT   21
+#define EOFUL   22
+
+#define PPQ  1
+#define PPE  2
+#define PGQ  3
+#define PGE  4
+#define EGA  5
+#define DIF  6
+
+#define PLUS 1
+#define MULT 2
+
+#define TYPE_INT     1
+#define TYPE_ERREUR  2
+#define TYPE_VIDE    0
+typedef struct {
+    int UL;
+    int att;
+} Symbole;
+
+Symbole symbole;
+
+#define MAX_IDS 200
+typedef struct {
+    char lexeme[50];
+    int numero;
+} EntreeId;
+
+EntreeId tableIds[MAX_IDS];
+int nbIds = 0;
+
+int RangerId(char *lexeme) {
+    for (int i = 0; i < nbIds; i++)
+        if (strcmp(tableIds[i].lexeme, lexeme) == 0)
+            return tableIds[i].numero;
+    
+    strcpy(tableIds[nbIds].lexeme, lexeme);
+    tableIds[nbIds].numero = nbIds + 1;
+    nbIds++;
+    return nbIds;
+}
+
+int UnilexId(char *lexeme) {
+    if (strcmp(lexeme, "program") == 0) return PROGRAM;
+    if (strcmp(lexeme, "var") == 0) return VAR;
+    if (strcmp(lexeme, "int") == 0) return INT;
+    if (strcmp(lexeme, "Begin") == 0) return BEGIN;
+    if (strcmp(lexeme, "End") == 0) return END;
+    if (strcmp(lexeme, "writeln") == 0) return WRITELN;
+    if (strcmp(lexeme, "readln") == 0) return READLN;
+    if (strcmp(lexeme, "if") == 0) return IF;
+    if (strcmp(lexeme, "then") == 0) return THEN;
+    if (strcmp(lexeme, "Endif") == 0) return ENDIF;
+    return ID;
+}
+
+typedef struct {
+    int id_num;
+    int type;
+    int adresse;
+} SymboleEntry;
+
+SymboleEntry TS[MAX_IDS];
+int nbSymb = 0;
+int adresseCourante = 0;
+
+void AjouterSymbole(int idNum, int type) {
+    TS[nbSymb].id_num = idNum;
+    TS[nbSymb].type = type;
+    TS[nbSymb].adresse = adresseCourante;
+    adresseCourante += 4;
+    nbSymb++;
+}
+
+int chercher_type(int idNum) {
+    for (int i = 0; i < nbSymb; i++) {
+        if (TS[i].id_num == idNum) {
+            return TS[i].type;
+        }
+    }
+    printf("ERREUR SÉMANTIQUE : Variable non déclarée (id=%d)\n", idNum);
+    return TYPE_ERREUR;
+}
+
+int compatible(int type1, int type2) {
+    if (type1 == TYPE_ERREUR || type2 == TYPE_ERREUR)
+        return 0;
+    return (type1 == type2);
+}
+
+FILE *codeFile = NULL;
+int numEtiq = 0;
+
+int creer_etiq() {
+    return ++numEtiq;
+}
+
+void emettre(char *code) {
+    fprintf(codeFile, "%s\n", code);
+}
+
+void emettre_avec_arg(char *instr, int arg) {
+    fprintf(codeFile, "%s %d\n", instr, arg);
+}
+
+void emettre_avec_adresse(char *instr, int adresse) {
+    fprintf(codeFile, "%s @%d\n", instr, adresse);
+}
+
+FILE *fichierSource = NULL;
+int NumLigne = 1;
+int NumCol = 0;
+
+void AnalLex() {
+    char c;
+    char lexeme[100];
+    int pos = 0;
+    
+    while(1) {
+        c = fgetc(fichierSource);
+        NumCol++;
+        
+        if (c == ' ' || c == '\t') continue;
+        if (c == '\n') {
+            NumLigne++;
+            NumCol = 0;
+            continue;
+        }
+        
+        if (c == EOF) {
+            symbole.UL = EOFUL;
+            symbole.att = 0;
+            return;
+        }
+        
+        if (c == '(') {
+            c = fgetc(fichierSource);
+            NumCol++;
+            if (c == '*') {
+                while(1) {
+                    c = fgetc(fichierSource);
+                    if (c == EOF) {
+                        printf("ERREUR ligne %d : Commentaire non fermé\n", NumLigne);
+                        exit(1);
+                    }
+                    if (c == '\n') { NumLigne++; NumCol = 0; }
+                    else NumCol++;
+                    
+                    if (c == '*') {
+                        c = fgetc(fichierSource);
+                        NumCol++;
+                        if (c == ')') break;
+                        else { ungetc(c, fichierSource); NumCol--; }
+                    }
+                }
+                continue;
+            } else {
+                ungetc(c, fichierSource);
+                NumCol--;
+                symbole.UL = PO;
+                symbole.att = 0;
+                return;
+            }
+        }
+        
+        if (isalpha(c)) {
+            pos = 0;
+            lexeme[pos++] = c;
+            while(1) {
+                c = fgetc(fichierSource);
+                NumCol++;
+                if (isalnum(c)) lexeme[pos++] = c;
+                else { ungetc(c, fichierSource); NumCol--; break; }
+            }
+            lexeme[pos] = '\0';
+            symbole.UL = UnilexId(lexeme);
+            if (symbole.UL == ID) symbole.att = RangerId(lexeme);
+            else symbole.att = 0;
+            return;
+        }
+        
+        if (isdigit(c)) {
+            pos = 0;
+            lexeme[pos++] = c;
+            while(1) {
+                c = fgetc(fichierSource);
+                NumCol++;
+                if (isdigit(c)) lexeme[pos++] = c;
+                else { ungetc(c, fichierSource); NumCol--; break; }
+            }
+            lexeme[pos] = '\0';
+            symbole.UL = NB;
+            symbole.att = atoi(lexeme);
+            return;
+        }
+        
+        if (c == '<') {
+            c = fgetc(fichierSource);
+            NumCol++;
+            if (c == '=') { symbole.UL = OPREL; symbole.att = PPE; return; }
+            else if (c == '>') { symbole.UL = OPREL; symbole.att = DIF; return; }
+            else { ungetc(c, fichierSource); NumCol--; symbole.UL = OPREL; symbole.att = PPQ; return; }
+        }
+        
+        if (c == '>') {
+            c = fgetc(fichierSource);
+            NumCol++;
+            if (c == '=') { symbole.UL = OPREL; symbole.att = PGE; return; }
+            else { ungetc(c, fichierSource); NumCol--; symbole.UL = OPREL; symbole.att = PGQ; return; }
+        }
+        
+        if (c == '=') {
+            c = fgetc(fichierSource);
+            NumCol++;
+            if (c == '=') { symbole.UL = OPREL; symbole.att = EGA; return; }
+            else { printf("ERREUR ligne %d : '=' seul non valide\n", NumLigne); exit(1); }
+        }
+        
+        if (c == ':') {
+            c = fgetc(fichierSource);
+            NumCol++;
+            if (c == '=') { symbole.UL = AFF; symbole.att = 0; return; }
+            else { ungetc(c, fichierSource); NumCol--; symbole.UL = DP; symbole.att = 0; return; }
+        }
+        
+        if (c == '+') { symbole.UL = OPARITH; symbole.att = PLUS; return; }
+        if (c == '*') { symbole.UL = OPARITH; symbole.att = MULT; return; }
+        
+        if (c == ';') { symbole.UL = PV; symbole.att = 0; return; }
+        if (c == ',') { symbole.UL = VIRG; symbole.att = 0; return; }
+        if (c == ')') { symbole.UL = PF; symbole.att = 0; return; }
+        if (c == '.') { symbole.UL = POINT; symbole.att = 0; return; }
+        
+        printf("ERREUR ligne %d : Caractère non reconnu '%c'\n", NumLigne, c);
+        exit(1);
+    }
+}
+
+void erreur(char *msg) {
+    printf("ERREUR ligne %d : %s\n", NumLigne, msg);
+    exit(1);
+}
+
+void accepter(int UL) {
+    if (symbole.UL == UL) AnalLex();
+    else {
+        char buf[200];
+        sprintf(buf, "Unité %d attendue (obtenue %d)", UL, symbole.UL);
+        erreur(buf);
+    }
+}
+
+int listeBuffer[100];
+int nblist = 0;
+
+void P();
+void Dcl();
+void Liste_id();
+void Liste_id_prime();
+void Liste_inst();
+void S();
+void I();
+void C();
+int Exp();
+int Exp_prime(int typeGauche);
+
+void P() {
+    accepter(PROGRAM);
+    accepter(ID);
+    accepter(PV);
+    Dcl();
+    accepter(BEGIN);
+    Liste_inst();
+    accepter(END);
+    accepter(POINT);
+    emettre("Halte");
+}
+
+void Dcl() {
+    accepter(VAR);
+    nblist = 0;
+    Liste_id();
+    accepter(DP);
+    accepter(INT);
+    accepter(PV);
+    
+    for (int i = 0; i < nblist; i++) {
+        AjouterSymbole(listeBuffer[i], TYPE_INT);
+    }
+    nblist = 0;
+}
+
+void Liste_id() {
+    if (symbole.UL == ID) {
+        int idnum = symbole.att;
+        accepter(ID);
+        listeBuffer[nblist++] = idnum;
+        Liste_id_prime();
+    } else erreur("Identificateur attendu");
+}
+
+void Liste_id_prime() {
+    if (symbole.UL == VIRG) {
+        accepter(VIRG);
+        if (symbole.UL == ID) {
+            int idnum = symbole.att;
+            accepter(ID);
+            listeBuffer[nblist++] = idnum;
+            Liste_id_prime();
+        } else erreur("Identificateur attendu après ','");
+    }
+}
+
+void Liste_inst() {
+    I();
+    S();
+}
+
+void S() {
+    if (symbole.UL == ID || symbole.UL == WRITELN ||
+        symbole.UL == READLN || symbole.UL == IF) {
+        Liste_inst();
+    }
+}
+
+void I() {
+    if (symbole.UL == ID) {
+        int idNum = symbole.att;
+        int typeId = chercher_type(idNum);
+        int adresse = -1;
+        for (int i = 0; i < nbSymb; i++) {
+            if (TS[i].id_num == idNum) {
+                adresse = TS[i].adresse;
+                break;
+            }
+        }
+        
+        accepter(ID);
+        accepter(AFF);
+        
+        emettre_avec_adresse("Valeurg", adresse);
+        
+        int typeExp = Exp();
+        
+        if (!compatible(typeId, typeExp)) {
+            printf("ERREUR SÉMANTIQUE ligne %d : Types incompatibles dans affectation\n", NumLigne);
+        }
+        
+        accepter(PV);
+        
+        emettre(":=");
+        
+    } else if (symbole.UL == WRITELN) {
+        accepter(WRITELN);
+        accepter(PO);
+        int idNum = symbole.att;
+        int adresse = -1;
+        for (int i = 0; i < nbSymb; i++) {
+            if (TS[i].id_num == idNum) {
+                adresse = TS[i].adresse;
+                break;
+            }
+        }
+        accepter(ID);
+        accepter(PF);
+        accepter(PV);
+        
+        emettre_avec_adresse("Valeurd", adresse);
+        emettre("Ecrire");
+        
+    } else if (symbole.UL == READLN) {
+        accepter(READLN);
+        accepter(PO);
+        int idNum = symbole.att;
+        int adresse = -1;
+        for (int i = 0; i < nbSymb; i++) {
+            if (TS[i].id_num == idNum) {
+                adresse = TS[i].adresse;
+                break;
+            }
+        }
+        accepter(ID);
+        accepter(PF);
+        accepter(PV);
+        
+        emettre("Lire");
+        emettre_avec_adresse("Valeurg", adresse);
+        emettre(":=");
+        
+    } else if (symbole.UL == IF) {
+        accepter(IF);
+        
+        int sortie = creer_etiq();
+        
+        C();
+        
+        accepter(THEN);
+        
+        char buf[50];
+        sprintf(buf, "Allersifaux L%d", sortie);
+        emettre(buf);
+        
+        Liste_inst();
+        
+        accepter(ENDIF);
+        
+        sprintf(buf, "Etiq L%d", sortie);
+        emettre(buf);
+        
+    } else {
+        erreur("Instruction invalide");
+    }
+}
+
+void C() {
+    int type1 = Exp();
+    
+    int oprel_att = symbole.att;
+    accepter(OPREL);
+    
+    int type2 = Exp();
+    
+    if (type1 != TYPE_INT || type2 != TYPE_INT) {
+        printf("ERREUR SÉMANTIQUE ligne %d : Opérandes de comparaison doivent être entiers\n", NumLigne);
+    }
+    
+    switch(oprel_att) {
+        case PPQ: emettre("Comparer-si-inf"); break;
+        case PPE: emettre("Comparer-si-inf-egal"); break;
+        case PGQ: emettre("Comparer-si-sup"); break;
+        case PGE: emettre("Comparer-si-sup-egal"); break;
+        case EGA: emettre("Comparer-si-egal"); break;
+        case DIF: emettre("Comparer-si-diff"); break;
+    }
+}
+
+int Exp() {
+    int type = TYPE_INT;
+    
+    if (symbole.UL == ID) {
+        int idNum = symbole.att;
+        type = chercher_type(idNum);
+        
+        int adresse = -1;
+        for (int i = 0; i < nbSymb; i++) {
+            if (TS[i].id_num == idNum) {
+                adresse = TS[i].adresse;
+                break;
+            }
+        }
+        emettre_avec_adresse("Valeurd", adresse);
+        
+        accepter(ID);
+        type = Exp_prime(type);
+        
+    } else if (symbole.UL == NB) {
+        int val = symbole.att;
+        type = TYPE_INT;
+        
+        emettre_avec_arg("Empiler", val);
+        
+        accepter(NB);
+        type = Exp_prime(type);
+        
+    } else if (symbole.UL == PO) {
+        accepter(PO);
+        type = Exp();
+        accepter(PF);
+        type = Exp_prime(type);
+    } else {
+        erreur("Expression invalide");
+    }
+    
+    return type;
+}
+
+int Exp_prime(int typeGauche) {
+    if (symbole.UL == OPARITH) {
+        int op_att = symbole.att;
+        accepter(OPARITH);
+        
+        int typeDroit = Exp();
+        
+        if (typeGauche != TYPE_INT || typeDroit != TYPE_INT) {
+            printf("ERREUR SÉMANTIQUE ligne %d : Opérandes arithmétiques doivent être entiers\n", NumLigne);
+            typeGauche = TYPE_ERREUR;
+        }
+        
+        if (op_att == PLUS) emettre("+");
+        else if (op_att == MULT) emettre("*");
+        
+        return Exp_prime(typeGauche);
+    }
+    return typeGauche;
+}
+
+int main(int argc, char *argv[]) {
+    printf("========================================\n");
+    printf("  PARTIE III - ANALYSE SEMANTIQUE ET\n");
+    printf("  GENERATION CODE INTERMEDIAIRE\n");
+    printf("========================================\n\n");
+    
+    /* Ouvrir fichier source */
+    if (argc < 2) {
+        printf("Usage: %s <fichier_source.txt>\n", argv[0]);
+        fichierSource = fopen("programme.txt", "r");
+    } else {
+        fichierSource = fopen(argv[1], "r");
+    }
+    
+    if (fichierSource == NULL) {
+        printf("Creation fichier test...\n");
+        FILE *test = fopen("programme.txt", "w");
+        if (test) {
+            fprintf(test, "program test;\n");
+            fprintf(test, "var a, b : int;\n");
+            fprintf(test, "Begin\n");
+            fprintf(test, "  readln(a);\n");
+            fprintf(test, "  b := a + 10;\n");
+            fprintf(test, "  if b >= 20 then\n");
+            fprintf(test, "    writeln(b);\n");
+            fprintf(test, "  Endif\n");
+            fprintf(test, "End.\n");
+            fclose(test);
+            fichierSource = fopen("programme.txt", "r");
+        }
+    }
+    
+    if (fichierSource == NULL) {
+        printf("ERREUR : Impossible d'ouvrir le fichier\n");
+        return 1;
+    }
+    
+    codeFile = fopen("code_intermediaire.txt", "w");
+    if (codeFile == NULL) {
+        printf("ERREUR : Impossible de créer le fichier de code\n");
+        return 1;
+    }
+    
+    printf("Analyse avec controle semantique...\n\n");
+    
+    AnalLex();
+    P();
+    
+    if (symbole.UL == EOFUL) {
+        printf("\n========================================\n");
+        printf("  ANALYSE REUSSIE !\n");
+        printf("========================================\n");
+        
+        printf("\n=== TABLE DES SYMBOLES ===\n");
+        printf("Id\tLexeme\t\tType\tAdresse\n");
+        printf("----------------------------------------\n");
+        for (int i = 0; i < nbSymb; i++) {
+            printf("%d\t%s\t\t%s\t@%d\n",
+                   TS[i].id_num,
+                   tableIds[TS[i].id_num - 1].lexeme,
+                   (TS[i].type == TYPE_INT ? "int" : "erreur"),
+                   TS[i].adresse);
+        }
+        
+        printf("\nCode intermediaire genere dans 'code_intermediaire.txt'\n");
+    } else {
+        erreur("Fin de fichier attendue");
+    }
+    
+    fclose(fichierSource);
+    fclose(codeFile);
+    return 0;
+}
